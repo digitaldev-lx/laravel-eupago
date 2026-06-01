@@ -16,8 +16,10 @@ class RouteServiceProvider extends ServiceProvider
 
     public function map(): void
     {
-        Route::middleware('web')
-            ->prefix('eupago')
+        // The callback is a machine-to-machine webhook: it does not need the
+        // `web` group (session, cookies, CSRF). Security middleware (throttle,
+        // IP allowlist) is attached at the route level in routes/web.php.
+        Route::prefix('eupago')
             ->name('eupago.')
             ->group(__DIR__.'/../../routes/web.php');
     }

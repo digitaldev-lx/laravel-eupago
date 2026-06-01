@@ -14,6 +14,7 @@ use DigitaldevLx\LaravelEupago\Models\GooglePayReference;
 use DigitaldevLx\LaravelEupago\Models\MbReference;
 use DigitaldevLx\LaravelEupago\Models\MbwayReference;
 use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Log;
 
 beforeEach(function () {
     Event::fake();
@@ -164,7 +165,7 @@ it('validates callback with wrong API key', function () {
         'local' => 'ATM',
     ]));
 
-    $response->assertStatus(302);
+    $response->assertStatus(422);
 });
 
 it('validates callback with wrong channel', function () {
@@ -182,7 +183,7 @@ it('validates callback with wrong channel', function () {
         'local' => 'ATM',
     ]));
 
-    $response->assertStatus(302);
+    $response->assertStatus(422);
 });
 
 it('processes Credit Card payment callback successfully', function () {
@@ -423,4 +424,119 @@ it('does not update already paid Apple Pay reference', function () {
 
     $reference->refresh();
     expect($reference->callback_transaction_id)->toBe('ORIGINAL_AP_TRX');
+});
+
+/*
+|--------------------------------------------------------------------------
+| Security hardening
+|--------------------------------------------------------------------------
+*/
+
+/**
+ * @return array<string, mixed>
+ */
+function validMbCallback(array $overrides = []): array
+{
+    return array_merge([
+        'valor' => 100.00,
+        'canal' => 'demo',
+        'referencia' => '123456789',
+        'transacao' => 'TRX123456',
+        'identificador' => 1,
+        'mp' => 'PC:PT',
+        'chave_api' => 'test-api-key',
+        'data' => '2024-01-01:10:00:00',
+        'entidade' => '11249',
+        'comissao' => 0.50,
+        'local' => 'ATM',
+    ], $overrides);
+}
+
+it('rejects an unknown payment method without firing events', function () {
+    $response = $this->get('/eupago/callback?'.http_build_query(validMbCallback([
+        'mp' => 'XX:PT',
+    ])));
+
+    $response->assertStatus(422);
+
+    Event::assertNotDispatched(CallbackReceived::class);
+});
+
+it('rejects a non-numeric amount', function () {
+    $response = $this->get('/eupago/callback?'.http_build_query(validMbCallback([
+        'valor' => 'not-a-number',
+    ])));
+
+    $response->assertStatus(422);
+});
+
+it('confirms a reference only once across repeated callbacks', function () {
+    MbReference::factory()->create([
+        'reference' => '123456789',
+        'value' => 100.00,
+        'state' => 0,
+    ]);
+
+    $this->get('/eupago/callback?'.http_build_query(validMbCallback()))->assertStatus(200);
+    $this->get('/eupago/callback?'.http_build_query(validMbCallback()))->assertStatus(404);
+
+    Event::assertDispatchedTimes(MBReferencePaid::class, 1);
+});
+
+it('does not expose the api key in the CallbackReceived event', function () {
+    MbReference::factory()->create([
+        'reference' => '123456789',
+        'value' => 100.00,
+        'state' => 0,
+    ]);
+
+    $this->get('/eupago/callback?'.http_build_query(validMbCallback()))->assertStatus(200);
+
+    Event::assertDispatched(CallbackReceived::class, function (CallbackReceived $event): bool {
+        return ! array_key_exists('chave_api', $event->callbackData)
+            && ! array_key_exists('canal', $event->callbackData);
+    });
+});
+
+it('redacts the api key from callback logs', function () {
+    Log::spy();
+
+    MbReference::factory()->create([
+        'reference' => '123456789',
+        'value' => 100.00,
+        'state' => 0,
+    ]);
+
+    $this->get('/eupago/callback?'.http_build_query(validMbCallback()))->assertStatus(200);
+
+    Log::shouldHaveReceived('info')
+        ->withArgs(function (string $message, array $context = []): bool {
+            return $message === 'EuPago callback received'
+                && ! array_key_exists('chave_api', $context)
+                && ! str_contains((string) json_encode($context), 'test-api-key');
+        })->atLeast()->once();
+});
+
+it('blocks callbacks from disallowed ips when an allowlist is set', function () {
+    config(['eupago.allowed_ips' => ['203.0.113.10']]);
+
+    MbReference::factory()->create([
+        'reference' => '123456789',
+        'value' => 100.00,
+        'state' => 0,
+    ]);
+
+    $this->get('/eupago/callback?'.http_build_query(validMbCallback()))->assertStatus(403);
+});
+
+it('allows callbacks from allowlisted ips', function () {
+    config(['eupago.allowed_ips' => ['127.0.0.1']]);
+
+    MbReference::factory()->create([
+        'reference' => '123456789',
+        'value' => 100.00,
+        'state' => 0,
+    ]);
+
+    $this->get('/eupago/callback?'.http_build_query(validMbCallback()))->assertStatus(200);
 });

@@ -18,6 +18,8 @@ use DigitaldevLx\LaravelEupago\Models\GooglePayReference;
 use DigitaldevLx\LaravelEupago\Models\MbReference;
 use DigitaldevLx\LaravelEupago\Models\MbwayReference;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Support\Arr;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
 class CallbackController extends Controller
@@ -27,9 +29,18 @@ class CallbackController extends Controller
         /** @var array<string, mixed> $validatedData */
         $validatedData = $request->validated();
 
-        event(new CallbackReceived($validatedData, (string) $validatedData['mp']));
+        $paymentMethod = PaymentMethod::tryFrom((string) $validatedData['mp']);
 
-        $paymentMethod = PaymentMethod::from((string) $validatedData['mp']);
+        if ($paymentMethod === null) {
+            return response()->json(['response' => 'Unsupported payment method'], 422);
+        }
+
+        // Strip the API key (and channel) before handing the payload to listeners:
+        // the event is serialized to the queue store and visible to every listener.
+        event(new CallbackReceived(
+            Arr::except($validatedData, ['chave_api', 'canal']),
+            $paymentMethod->value,
+        ));
 
         [$modelClass, $eventClass, $updateFields] = match ($paymentMethod) {
             PaymentMethod::Multibanco => [
@@ -59,19 +70,38 @@ class CallbackController extends Controller
             ],
         };
 
+        // Claim the pending reference under a row lock so two concurrent callbacks
+        // cannot both pass the state == 0 check and fire the "paid" event twice.
         /** @var MbReference|MbwayReference|CreditCardReference|GooglePayReference|ApplePayReference|null $reference */
-        $reference = $modelClass::where('reference', $validatedData['referencia'])
-            ->where('value', $validatedData['valor'])
-            ->where('state', 0)
-            ->first();
+        $reference = DB::transaction(function () use ($modelClass, $validatedData, $updateFields) {
+            $reference = $modelClass::query()
+                ->where('reference', $validatedData['referencia'])
+                ->where('value', $validatedData['valor'])
+                ->where('state', 0)
+                ->lockForUpdate()
+                ->first();
 
-        if (! $reference) {
+            if ($reference === null) {
+                return null;
+            }
+
+            $reference->update($updateFields);
+
+            return $reference;
+        });
+
+        if ($reference === null) {
             return response()->json(['response' => 'No pending reference found'], 404);
         }
 
-        $reference->update($updateFields);
-
-        Log::info('EuPago Update State', [class_basename($modelClass) => $reference]);
+        if (config('eupago.log_callbacks', true)) {
+            Log::info('EuPago reference paid', [
+                'method' => $paymentMethod->value,
+                'model' => class_basename($modelClass),
+                'id' => $reference->getKey(),
+                'reference' => $validatedData['referencia'],
+            ]);
+        }
 
         event(new $eventClass($reference));
 
