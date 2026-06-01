@@ -2,6 +2,11 @@
 
 All notable changes to `laravel-eupago` will be documented in this file.
 
+## [3.2.0] - 2026-06-01
+
+### Added
+- Dispatch the `InvalidCallbackReceived` event when a callback fails validation (wrong API key/channel, unknown payment method, malformed data). The event carries the validation `errors` and a redacted `callbackData` (the API key and channel are excluded). The HTTP response remains a generic `422`, so no field-level detail is leaked to the caller.
+
 ## [3.1.0] - 2026-06-01
 
 Security hardening of the payment callback (the trust boundary that confirms payments). The consumer-facing API (`MB`, `MBWay`, `CreditCard` classes, traits, events) is unchanged.

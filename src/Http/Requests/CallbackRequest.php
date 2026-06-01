@@ -6,9 +6,11 @@ namespace DigitaldevLx\LaravelEupago\Http\Requests;
 
 use Closure;
 use DigitaldevLx\LaravelEupago\Enums\PaymentMethod;
+use DigitaldevLx\LaravelEupago\Events\InvalidCallbackReceived;
 use Illuminate\Contracts\Validation\Validator;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Http\Exceptions\HttpResponseException;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\Rule;
 
@@ -82,10 +84,17 @@ class CallbackRequest extends FormRequest
      *
      * This is a server-to-server webhook, so we reply with JSON instead of the
      * default redirect, and we deliberately do not disclose which field failed
-     * (it would let an attacker probe the API key / channel).
+     * in the HTTP response (it would let an attacker probe the API key /
+     * channel). Listeners can still inspect the failure via the
+     * InvalidCallbackReceived event, whose payload has the API key redacted.
      */
     protected function failedValidation(Validator $validator): void
     {
+        event(new InvalidCallbackReceived(
+            Arr::except($this->all(), ['chave_api', 'canal']),
+            $validator->errors()->toArray(),
+        ));
+
         throw new HttpResponseException(
             response()->json(['response' => 'Invalid callback request'], 422)
         );

@@ -6,6 +6,7 @@ use DigitaldevLx\LaravelEupago\Events\ApplePayReferencePaid;
 use DigitaldevLx\LaravelEupago\Events\CallbackReceived;
 use DigitaldevLx\LaravelEupago\Events\CreditCardReferencePaid;
 use DigitaldevLx\LaravelEupago\Events\GooglePayReferencePaid;
+use DigitaldevLx\LaravelEupago\Events\InvalidCallbackReceived;
 use DigitaldevLx\LaravelEupago\Events\MBReferencePaid;
 use DigitaldevLx\LaravelEupago\Events\MBWayReferencePaid;
 use DigitaldevLx\LaravelEupago\Models\ApplePayReference;
@@ -452,7 +453,7 @@ function validMbCallback(array $overrides = []): array
     ], $overrides);
 }
 
-it('rejects an unknown payment method without firing events', function () {
+it('rejects an unknown payment method', function () {
     $response = $this->get('/eupago/callback?'.http_build_query(validMbCallback([
         'mp' => 'XX:PT',
     ])));
@@ -460,6 +461,21 @@ it('rejects an unknown payment method without firing events', function () {
     $response->assertStatus(422);
 
     Event::assertNotDispatched(CallbackReceived::class);
+    Event::assertDispatched(InvalidCallbackReceived::class);
+});
+
+it('dispatches InvalidCallbackReceived on a failed callback without the api key', function () {
+    $response = $this->get('/eupago/callback?'.http_build_query(validMbCallback([
+        'chave_api' => 'wrong-key',
+    ])));
+
+    $response->assertStatus(422);
+
+    Event::assertDispatched(InvalidCallbackReceived::class, function (InvalidCallbackReceived $event): bool {
+        return ! array_key_exists('chave_api', $event->callbackData)
+            && ! array_key_exists('canal', $event->callbackData)
+            && $event->errors !== [];
+    });
 });
 
 it('rejects a non-numeric amount', function () {

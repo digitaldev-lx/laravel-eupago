@@ -484,8 +484,9 @@ The package dispatches events throughout the payment lifecycle.
 ### Callback Events
 
 - `CallbackReceived` - Dispatched for every valid callback. The payload **excludes** the API key and channel.
+- `InvalidCallbackReceived` - Dispatched when a callback fails validation (wrong API key/channel, unknown payment method, malformed data). Carries the validation `errors` and a redacted `callbackData` (the API key and channel are excluded).
 
-Invalid callbacks (wrong API key/channel, unknown payment method, malformed data) are rejected with an HTTP `422` response.
+Invalid callbacks are rejected with a generic HTTP `422` response (no field-level detail), while listeners can still inspect the failure through `InvalidCallbackReceived`.
 
 ### Listening to Events
 
