@@ -52,9 +52,23 @@ Add the following to your `.env` file:
 EUPAGO_ENV=test          # or 'prod'
 EUPAGO_API_KEY=your_api_key
 EUPAGO_CHANNEL=your_channel
+
+# Optional callback hardening
+EUPAGO_ALLOWED_IPS=        # comma-separated EuPago source IPs; empty = accept all
+EUPAGO_LOG_CALLBACKS=true  # log a redacted callback summary (never the API key)
 ```
 
 There are two environments available: "test" and "prod". Use the "test" environment during development and switch to "prod" when your application is ready for production.
+
+### Callback Security
+
+The callback endpoint (`GET /eupago/callback`) is the trust boundary that confirms payments, so it is hardened as follows:
+
+- **API key authentication** — the `chave_api` parameter is compared against `EUPAGO_API_KEY` in constant time (`hash_equals`). Invalid callbacks are rejected with an HTTP `422` and never reveal which field failed.
+- **No secret leakage** — the API key is never logged (only a redacted summary is, when `EUPAGO_LOG_CALLBACKS=true`) and is stripped from the `CallbackReceived` event payload.
+- **Atomic confirmation** — payments are confirmed inside a locked transaction, so concurrent callbacks for the same reference cannot fire the "paid" event twice.
+- **Rate limiting** — the route is throttled to 60 requests/minute per IP.
+- **Optional IP allowlist** — set `EUPAGO_ALLOWED_IPS` to the EuPago callback source IPs to reject any other origin. Leave it empty to accept all (default).
 
 ## Payment Methods
 
@@ -469,8 +483,9 @@ The package dispatches events throughout the payment lifecycle.
 
 ### Callback Events
 
-- `CallbackReceived` - Dispatched for all callbacks
-- `InvalidCallbackReceived` - Dispatched when validation fails
+- `CallbackReceived` - Dispatched for every valid callback. The payload **excludes** the API key and channel.
+
+Invalid callbacks (wrong API key/channel, unknown payment method, malformed data) are rejected with an HTTP `422` response.
 
 ### Listening to Events
 

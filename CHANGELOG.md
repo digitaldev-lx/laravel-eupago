@@ -2,6 +2,35 @@
 
 All notable changes to `laravel-eupago` will be documented in this file.
 
+## [3.1.0] - 2026-06-01
+
+Security hardening of the payment callback (the trust boundary that confirms payments). The consumer-facing API (`MB`, `MBWay`, `CreditCard` classes, traits, events) is unchanged.
+
+> **Upgrade note:** this release adds a migration. After updating, run
+> `php artisan vendor:publish --provider="DigitaldevLx\LaravelEupago\Providers\EuPagoServiceProvider" --tag=migrations`
+> (if you publish migrations) and `php artisan migrate`.
+
+### Security
+- Redact the API key and customer PII from logs. The callback previously logged the full URL and payload (`chave_api` in clear text); it now logs only a redacted summary, gated by the new `EUPAGO_LOG_CALLBACKS` flag.
+- Strip the API key (and channel) from the `CallbackReceived` event payload, so it is no longer serialized to the queue store nor exposed to listeners.
+- Confirm payments atomically using a database transaction with `lockForUpdate()`, preventing duplicate "paid" events when two callbacks for the same reference arrive concurrently.
+- Compare the callback API key in constant time with `hash_equals()` (replaces the timing-unsafe `Rule::in`), and reject an empty configured key.
+- Add per-IP rate limiting (`throttle:60,1`) to the callback route.
+- Add an optional callback IP allowlist via `EUPAGO_ALLOWED_IPS` (`eupago.allowed_ips`), off by default.
+
+### Added
+- `EUPAGO_ALLOWED_IPS` config (`eupago.allowed_ips`) and `VerifyEupagoCallbackIp` middleware for callback origin authentication.
+- `EUPAGO_LOG_CALLBACKS` config (`eupago.log_callbacks`) to toggle redacted callback logging.
+
+### Changed
+- Unknown payment methods in callbacks now return an HTTP `422` response instead of raising a `ValueError` (HTTP 500); `mp` is validated against the `PaymentMethod` enum.
+- Callback input is type-validated: `valor`/`comissao` must be `numeric`, `identificador` must be an `integer`.
+- Callback validation failures now return a generic `422` JSON response (previously a `302` redirect) and do not disclose which field failed.
+- The callback route is no longer registered in the `web` middleware group (no session/CSRF on a server-to-server webhook).
+
+### Fixed
+- Store MB Way amounts as `decimal(10,2)` instead of `float` (new migration), aligning with the other reference tables and avoiding float-precision mismatches when matching the callback amount.
+
 ## [3.0.0] - 2026-04-01
 
 ### Added
