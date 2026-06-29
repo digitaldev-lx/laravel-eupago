@@ -75,7 +75,7 @@ class CreditCardRecurrence extends EuPago
     {
         return [
             'headers' => [
-                'ApiKey' => config('eupago.api_key'),
+                'Authorization' => 'ApiKey '.config('eupago.api_key'),
                 'Content-Type' => 'application/json',
             ],
             'json' => [
