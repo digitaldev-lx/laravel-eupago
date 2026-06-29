@@ -2,6 +2,16 @@
 
 All notable changes to `laravel-eupago` will be documented in this file.
 
+## [3.2.1] - 2026-06-29
+
+### Fixed
+- euPago 2.0 (v1.02) REST endpoints — `CreditCard`, `CreditCardRecurringPayment`, `CreditCardRecurrence`, `GooglePay` and `ApplePay` — sent the API key in a header named `ApiKey` carrying the bare key, so euPago rejected every request with `APIKEY_MISSING` ("API Key was not available in the request") and no payment could be created. They now send `Authorization: ApiKey <key>` as documented. The classic 1.0 endpoints (`MB`, `MBWay`) were unaffected (they pass `chave` as a form param). Also released as **[3.0.1]** for consumers pinned to the 3.0 line.
+
+## [3.0.1] - 2026-06-29
+
+### Fixed
+- Backport of the euPago 2.0 `Authorization: ApiKey <key>` header fix (see [3.2.1]) onto the 3.0 line, without the 3.1/3.2 callback-security changes or the accompanying migration.
+
 ## [3.2.0] - 2026-06-01
 
 ### Added
