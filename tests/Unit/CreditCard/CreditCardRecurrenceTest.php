@@ -146,7 +146,7 @@ it('builds correct parameters for API request', function () {
 
     expect($params)->toHaveKeys(['headers', 'json'])
         ->and($params['headers'])->toMatchArray([
-            'ApiKey' => 'demo-f298-22a3-1cea-101',
+            'Authorization' => 'ApiKey demo-f298-22a3-1cea-101',
             'Content-Type' => 'application/json',
         ])
         ->and($params['json']['payment'])->toMatchArray([

@@ -85,7 +85,7 @@ class CreditCard extends EuPago
     {
         $params = [
             'headers' => [
-                'ApiKey' => config('eupago.api_key'),
+                'Authorization' => 'ApiKey '.config('eupago.api_key'),
                 'Content-Type' => 'application/json',
             ],
             'json' => [
