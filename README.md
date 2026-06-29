@@ -200,9 +200,10 @@ $creditCard = new CreditCard(
     'https://example.com/success',         // string: success URL
     'https://example.com/fail',            // string: fail URL
     'https://example.com/back',            // string: back URL
-    'EN',                                  // string: language (PT, EN, FR, ES)
+    'customer@example.com',                // string: customer email (required)
+    'PT',                                  // string: language (PT, EN, FR, ES)
     'EUR',                                 // string: currency
-    'customer@example.com',                // string|null: customer email
+    true,                                  // bool: notify customer
     60                                     // int|null: minutes form up
 );
 
@@ -230,17 +231,13 @@ use DigitaldevLx\LaravelEupago\CreditCard\CreditCardRecurrence;
 
 $recurrence = new CreditCardRecurrence(
     'SUBSCRIPTION-123',                    // string: identifier
-    'https://example.com/success',         // string: success URL
-    'https://example.com/fail',            // string: fail URL
-    'https://example.com/back',            // string: back URL
-    'PT'                                   // string: language
 );
 
 try {
     $result = $recurrence->create();
 
     if ($result['success']) {
-        // Redirect user to authorize subscription
+        // Redirect user to $result['redirect_url'] to authorize subscription
         // Store $result['subscription_id']
     }
 } catch (\Exception $e) {
@@ -256,6 +253,8 @@ use DigitaldevLx\LaravelEupago\CreditCard\CreditCardRecurringPayment;
 $payment = new CreditCardRecurringPayment(
     'subscription-id-from-authorization',  // string: subscription ID
     50.00,                                 // float: amount
+    'PAYMENT-789',                         // string: identifier
+    'EUR',                                 // string: currency
     'customer@example.com',                // string|null: customer email
     true                                   // bool: notify customer
 );
@@ -592,7 +591,7 @@ The package includes comprehensive test coverage using Pest PHP.
 # Run all tests
 composer test
 
-# Run with coverage (minimum 80% required)
+# Run with coverage (minimum 50% required)
 composer test:coverage
 
 # Run specific test file
