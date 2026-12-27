@@ -2,6 +2,13 @@
 
 All notable changes to `laravel-eupago` will be documented in this file.
 
+## [3.3.0] - 2026-12-27
+
+### Changed
+- `MBWay` now uses `POST /api/v1.02/mbway/create` (`Authorization: ApiKey <key>`): the classic `/clientes/rest_api/mbway/create` answers 404 on the euPago sandbox. The constructor and the returned keys are unchanged, plus a new `transaction_id` key.
+- Refusals (4xx) no longer throw a Guzzle exception: they are reported through `hasErrors()` / `getErrors()` and `MBWayReferenceCreationFailed`. Error codes are now the v1.02 text codes.
+- The v1.02 endpoint has no description field, so `$description` is accepted but no longer sent.
+
 ## [3.2.1] - 2026-06-29
 
 ### Fixed

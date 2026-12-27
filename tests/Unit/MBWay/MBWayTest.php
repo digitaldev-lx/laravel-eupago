@@ -8,193 +8,95 @@ use DigitaldevLx\LaravelEupago\MBWay\MBWay;
 use GuzzleHttp\Client;
 use GuzzleHttp\Handler\MockHandler;
 use GuzzleHttp\HandlerStack;
+use GuzzleHttp\Middleware;
 use GuzzleHttp\Psr7\Response;
 use Illuminate\Support\Facades\Event;
 
 beforeEach(function () {
     Event::fake();
+    config(['eupago.api_key' => 'test-key', 'eupago.env' => 'test']);
+    $this->history = [];
 });
 
-it('creates MBWay reference successfully', function () {
-    $mockResponse = json_encode([
-        'sucesso' => true,
-        'estado' => 0,
-        'resposta' => 'OK',
-        'referencia' => '987654321',
-        'valor' => '50.00',
-        'alias' => '+351912345678',
-    ]);
+function fakeMbway(Response $response, array &$history, string $alias = '912345678'): MBWay
+{
+    $stack = HandlerStack::create(new MockHandler([$response]));
+    $stack->push(Middleware::history($history));
 
-    $mock = new MockHandler([
-        new Response(200, [], $mockResponse),
-    ]);
-
-    $handlerStack = HandlerStack::create($mock);
-    $client = new Client(['handler' => $handlerStack]);
-
-    $mbway = new class(50.00, 1, '+351912345678', 'Test payment') extends MBWay
+    $mbway = new class(50.00, 7, $alias, 'Test payment') extends MBWay
     {
-        public function createWithClient(Client $client)
+        public ?HandlerStack $stack = null;
+
+        protected function client(): Client
         {
-            $response = $client->post(self::URI, $this->getParams());
-            $referenceData = json_decode($response->getBody()->getContents(), true);
-
-            if (! $referenceData['sucesso']) {
-                $this->addError($referenceData['estado'], $referenceData['resposta']);
-                event(new MBWayReferenceCreationFailed($this->errors, []));
-            } else {
-                $mappedData = $this->mappedReferenceKeys($referenceData);
-                event(new MBWayReferenceCreated($mappedData));
-            }
-
-            return $this->mappedReferenceKeys($referenceData);
-        }
-
-        public function getParams(): array
-        {
-            return parent::getParams();
-        }
-
-        public function mappedReferenceKeys(array $data): array
-        {
-            return parent::mappedReferenceKeys($data);
+            return new Client([...parent::client()->getConfig(), 'handler' => $this->stack]);
         }
     };
+    $mbway->stack = $stack;
 
-    $result = $mbway->createWithClient($client);
+    return $mbway;
+}
 
-    expect($result)->toBeArray()
-        ->and($result['success'])->toBeTrue()
-        ->and($result['reference'])->toBe('987654321')
-        ->and($result['alias'])->toBe('+351912345678');
+it('creates a reference on the v1.02 endpoint', function () {
+    $mbway = fakeMbway(new Response(201, [], json_encode([
+        'transactionStatus' => 'Success',
+        'transactionID' => 'abc123',
+        'reference' => '938447',
+    ])), $this->history);
+
+    $result = $mbway->create();
+
+    expect($result)->toMatchArray([
+        'success' => true,
+        'state' => 0,
+        'reference' => '938447',
+        'value' => 50.00,
+        'alias' => '912345678',
+        'transaction_id' => 'abc123',
+    ])->and($mbway->hasErrors())->toBeFalse();
+
+    $request = $this->history[0]['request'];
+
+    expect((string) $request->getUri())->toBe('https://sandbox.eupago.pt/api/v1.02/mbway/create')
+        ->and($request->getHeaderLine('Authorization'))->toBe('ApiKey test-key')
+        ->and(json_decode((string) $request->getBody(), true))->toEqual(['payment' => [
+            'identifier' => '7',
+            'amount' => ['value' => 50, 'currency' => 'EUR'],
+            'customerPhone' => '912345678',
+            'countryCode' => '+351',
+        ]]);
 
     Event::assertDispatched(MBWayReferenceCreated::class);
 });
 
-it('handles MBWay reference creation failure', function () {
-    $mockResponse = json_encode([
-        'sucesso' => false,
-        'estado' => 2,
-        'resposta' => 'Invalid phone number',
-    ]);
+it('reports a refusal without throwing', function (Response $response, string $code, string $text) {
+    $mbway = fakeMbway($response, $this->history);
 
-    $mock = new MockHandler([
-        new Response(200, [], $mockResponse),
-    ]);
+    $result = $mbway->create();
 
-    $handlerStack = HandlerStack::create($mock);
-    $client = new Client(['handler' => $handlerStack]);
-
-    $mbway = new class(50.00, 1, 'invalid', null) extends MBWay
-    {
-        public function createWithClient(Client $client)
-        {
-            $response = $client->post(self::URI, $this->getParams());
-            $referenceData = json_decode($response->getBody()->getContents(), true);
-
-            if (! $referenceData['sucesso']) {
-                $this->addError($referenceData['estado'], $referenceData['resposta']);
-                event(new MBWayReferenceCreationFailed($this->errors, []));
-            }
-
-            return $this->mappedReferenceKeys($referenceData);
-        }
-
-        public function getParams(): array
-        {
-            return parent::getParams();
-        }
-
-        public function mappedReferenceKeys(array $data): array
-        {
-            return parent::mappedReferenceKeys($data);
-        }
-
-        public function getErrors(): array
-        {
-            return parent::getErrors();
-        }
-
-        public function hasErrors(): bool
-        {
-            return parent::hasErrors();
-        }
-    };
-
-    $result = $mbway->createWithClient($client);
-
-    expect($mbway->hasErrors())->toBeTrue()
-        ->and($mbway->getErrors())->toHaveKey(2)
-        ->and($result['success'])->toBeFalse();
+    expect($result['success'])->toBeFalse()
+        ->and($result['reference'])->toBeNull()
+        ->and($mbway->getErrors())->toEqual([$code => $text]);
 
     Event::assertDispatched(MBWayReferenceCreationFailed::class);
-});
+    Event::assertNotDispatched(MBWayReferenceCreated::class);
+})->with([
+    'rejected' => [new Response(400, [], '{"transactionStatus":"Rejected","code":"PHONE_INVALID","text":"Invalid phone"}'), 'PHONE_INVALID', 'Invalid phone'],
+    'not json' => [new Response(404, [], '<html>Not Found</html>'), '404', 'Unknown error'],
+]);
 
-it('builds correct parameters for MBWay API request', function () {
-    config(['eupago.api_key' => 'test-key']);
+it('splits the country code from the phone number', function (string $alias, string $countryCode, string $phone) {
+    $mbway = fakeMbway(new Response(201, [], '{"transactionStatus":"Success","reference":"1"}'), $this->history, $alias);
+    $mbway->create();
 
-    $mbway = new class(75.50, 123, '+351999888777', 'Test description') extends MBWay
-    {
-        public function getParams(): array
-        {
-            return parent::getParams();
-        }
-    };
+    $payment = json_decode((string) $this->history[0]['request']->getBody(), true)['payment'];
 
-    $params = $mbway->getParams();
-
-    expect($params)->toHaveKey('form_params')
-        ->and($params['form_params'])->toMatchArray([
-            'chave' => 'test-key',
-            'valor' => 75.50,
-            'id' => 123,
-            'alias' => '+351999888777',
-            'descricao' => 'Test description',
-        ]);
-});
-
-it('handles null description parameter', function () {
-    config(['eupago.api_key' => 'test-key']);
-
-    $mbway = new class(50.00, 1, '+351912345678', null) extends MBWay
-    {
-        public function getParams(): array
-        {
-            return parent::getParams();
-        }
-    };
-
-    $params = $mbway->getParams();
-
-    expect($params['form_params']['descricao'])->toBeNull();
-});
-
-it('maps MBWay API response keys correctly', function () {
-    $mbway = new class(50.00, 1, '+351912345678', null) extends MBWay
-    {
-        public function mappedReferenceKeys(array $data): array
-        {
-            return parent::mappedReferenceKeys($data);
-        }
-    };
-
-    $apiResponse = [
-        'sucesso' => true,
-        'estado' => 0,
-        'resposta' => 'OK',
-        'referencia' => '987654321',
-        'valor' => '50.00',
-        'alias' => '+351912345678',
-    ];
-
-    $mapped = $mbway->mappedReferenceKeys($apiResponse);
-
-    expect($mapped)->toMatchArray([
-        'success' => true,
-        'state' => 0,
-        'response' => 'OK',
-        'reference' => '987654321',
-        'value' => '50.00',
-        'alias' => '+351912345678',
-    ]);
-});
+    expect($payment['countryCode'])->toBe($countryCode)
+        ->and($payment['customerPhone'])->toBe($phone);
+})->with([
+    ['912345678', '+351', '912345678'],
+    ['351912345678', '+351', '912345678'],
+    ['+351 912 345 678', '+351', '912345678'],
+    ['351#912345678', '+351', '912345678'],
+    ['34#612345678', '+34', '612345678'],
+]);

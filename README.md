@@ -151,7 +151,7 @@ $mbway = new MBWay(
     $order->value,      // float: payment amount
     $order->id,         // int: external identifier
     $customer->phone,   // string: phone number (alias)
-    'Order payment'     // string|null: optional description
+    'Order payment'     // string|null: optional, not sent by the v1.02 endpoint
 );
 
 try {
